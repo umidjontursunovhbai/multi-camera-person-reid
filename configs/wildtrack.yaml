@@ -1,7 +1,14 @@
+# Paths match the unzipped WILDTRACK archive (see README "Setup").
 cameras:
-  C1: data/wildtrack/C1.mp4
-  C2: data/wildtrack/C2.mp4
-  C3: data/wildtrack/C3.mp4
+  C1: data/wildtrack/Wildtrack_dataset/Image_subsets/C1
+  C2: data/wildtrack/Wildtrack_dataset/Image_subsets/C2
+  C3: data/wildtrack/Wildtrack_dataset/Image_subsets/C3
+  C4: data/wildtrack/Wildtrack_dataset/Image_subsets/C4
+  C5: data/wildtrack/Wildtrack_dataset/Image_subsets/C5
+  C6: data/wildtrack/Wildtrack_dataset/Image_subsets/C6
+  C7: data/wildtrack/Wildtrack_dataset/Image_subsets/C7
+annotations: data/wildtrack/Wildtrack_dataset/annotations_positions
+calibrations: data/wildtrack/Wildtrack_dataset/calibrations
 detector: yolo11s.pt
 reid_model: osnet_x0_25_msmt17.pt
 match_threshold: 0.6

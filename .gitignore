@@ -13,3 +13,4 @@ weights/
 *.onnx
 *.mp4
 .DS_Store
+docs/log/
