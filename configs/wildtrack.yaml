@@ -9,6 +9,6 @@ cameras:
   C7: data/wildtrack/Wildtrack_dataset/Image_subsets/C7
 annotations: data/wildtrack/Wildtrack_dataset/annotations_positions
 calibrations: data/wildtrack/Wildtrack_dataset/calibrations
-detector: yolo11s.pt
+detector: yolo11s.pt  # COCO person class only, fits a 4 GB GPU
 reid_model: osnet_x0_25_msmt17.pt
 match_threshold: 0.6
