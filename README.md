@@ -69,3 +69,40 @@ Track IDs are per camera and still fragment a lot, because WILDTRACK frames are 
 | C1 | C4 | C7 |
 |---|---|---|
 | ![C1](assets/tracks_C1.jpg) | ![C4](assets/tracks_C4.jpg) | ![C7](assets/tracks_C7.jpg) |
+
+## Cross-camera matching
+
+Steps:
+
+1. For each track, OSNet x0_25 makes an embedding: the mean over up to 10 crops.
+2. Greedy average-linkage clustering on cosine similarity merges tracks into global ids.
+3. Two tracks from the same camera that overlap in time can never merge (cannot-link). Same-camera fragments that do not overlap may merge.
+
+```bash
+.venv/bin/python scripts/run_matching.py --config configs/wildtrack.yaml
+# optional: --threshold 0.65, or --sweep 0.5,0.6,0.65,0.7
+```
+
+Outputs: embeddings in `outputs/embeddings/<cam>.npz`, global tracks in `outputs/global_tracks/<cam>.txt` (MOT format, global ids).
+
+Threshold sweep (GT has 313 persons; without cross-camera linking, multi-camera IDF1 is 0.133):
+
+| Threshold | Global IDs | Multi-camera IDF1 |
+|---|---|---|
+| 0.40 | 119 | 0.153 |
+| 0.50 | 119 | 0.153 |
+| 0.55 | 121 | 0.154 |
+| 0.60 | 130 | 0.156 |
+| 0.65 | 159 | 0.163 |
+| 0.70 | 206 | 0.162 |
+| 0.80 | 417 | 0.148 |
+
+IDF1 per camera at 0.65:
+
+| C1 | C2 | C3 | C4 | C5 | C6 | C7 | Multi-camera |
+|---|---|---|---|---|---|---|---|
+| 0.268 | 0.244 | 0.259 | 0.230 | 0.333 | 0.269 | 0.454 | 0.163 |
+
+Limits: the threshold was tuned on the same GT it is scored on (no separate split). GT covers only the annotated ground area, so people outside it count as false positives. Detection recall is 34-69% per camera, which caps IDF1.
+
+Next steps: ground-plane position from calibration, a stronger ReID model, filtering detections outside the annotated area.

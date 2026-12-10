@@ -10,6 +10,7 @@ dependencies = [
     "opencv-python>=4.10",
     "numpy",
     "pyyaml",
+    "motmetrics>=1.4",
 ]
 
 [project.optional-dependencies]
