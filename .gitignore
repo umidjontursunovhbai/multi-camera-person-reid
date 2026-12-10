@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+data/
+runs/
+outputs/
+weights/
+*.pt
+*.onnx
+*.mp4
+.DS_Store
