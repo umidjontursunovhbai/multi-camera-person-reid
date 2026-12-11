@@ -1,7 +1,8 @@
 import numpy as np
 
 from reid.embed import read_mot
-from reid.match import Track, cluster_tracks, tracks_from_rows, write_global_tracks
+from reid.match import (GeoGate, Track, cluster_tracks, ground_distance, tracks_from_rows,
+                        write_global_tracks)
 
 
 def unit(*v):
@@ -88,3 +89,71 @@ def test_write_global_tracks_roundtrip(tmp_path):
     assert a[:, 1].tolist() == [2, 0] and b[:, 1].tolist() == [2]
     np.testing.assert_allclose(a[:, [0, 2, 3, 4, 5, 6]], read_mot(src / "C1.txt")[:, [0, 2, 3, 4, 5, 6]])
     np.testing.assert_allclose(b[0, 2:7], [1.5, 2.5, 3.5, 4.5, 0.7])
+
+
+def G(cam, tid, frames, xy, emb):
+    """Track with a constant ground point (x, y) over the given frames."""
+    ground = {f: np.array(xy, float) for f in frames}
+    return Track(cam, tid, min(frames), max(frames), len(frames), emb, ground)
+
+
+def test_ground_distance_median_over_shared_frames():
+    a = G("C1", 0, range(0, 50, 5), (0, 0), unit(1))
+    b = G("C2", 0, range(20, 100, 5), (3, 4), unit(1))
+    assert ground_distance(a, b) == 5.0
+    assert ground_distance(a, G("C2", 1, range(45, 100, 5), (0, 0), unit(1))) is None  # 1 shared frame
+
+
+def test_geo_near_pair_merges():
+    # Similarity 0.55 is below the 0.6 threshold; the near-ground boost lifts it over.
+    e1, e2 = unit(1, 0), unit(0.55, np.sqrt(1 - 0.55 ** 2))
+    ts = as_dict(G("C1", 0, range(0, 100, 5), (1, 1), e1), G("C2", 0, range(0, 100, 5), (1.3, 1), e2))
+    assert cluster_tracks(ts, 0.6)[("C1", 0)] != cluster_tracks(ts, 0.6)[("C2", 0)]
+    m = cluster_tracks(ts, 0.6, geo=GeoGate())
+    assert m[("C1", 0)] == m[("C2", 0)]
+
+
+def test_geo_far_pair_cannot_link():
+    e = unit(1)
+    ts = as_dict(G("C1", 0, range(0, 100, 5), (0, 0), e), G("C2", 0, range(0, 100, 5), (5, 0), e))
+    assert cluster_tracks(ts, 0.6)[("C1", 0)] == cluster_tracks(ts, 0.6)[("C2", 0)]
+    m = cluster_tracks(ts, 0.6, geo=GeoGate())
+    assert m[("C1", 0)] != m[("C2", 0)]
+
+
+def test_geo_far_blocks_through_third_track():
+    # C3/0 matches both, but C1/0 and C2/0 are far apart on the ground: only one may join it.
+    e = unit(1)
+    ts = as_dict(G("C1", 0, range(0, 100, 5), (0, 0), e), G("C2", 0, range(0, 100, 5), (5, 0), e),
+                 G("C3", 0, range(200, 300, 5), (9, 9), e))
+    m = cluster_tracks(ts, 0.6, geo=GeoGate())
+    assert m[("C1", 0)] != m[("C2", 0)]
+
+
+def test_geo_no_overlap_unchanged():
+    e1, e2 = unit(1, 0), unit(0.55, np.sqrt(1 - 0.55 ** 2))
+    near = as_dict(G("C1", 0, range(0, 100, 5), (0, 0), e1), G("C2", 0, range(200, 300, 5), (0, 0), e2))
+    far = as_dict(G("C1", 0, range(0, 100, 5), (0, 0), unit(1)),
+                  G("C2", 0, range(200, 300, 5), (9, 9), unit(1)))
+    for ts in (near, far):
+        assert cluster_tracks(ts, 0.6, geo=GeoGate()) == cluster_tracks(ts, 0.6)
+
+
+def test_geo_ignores_same_camera_pairs():
+    # Same camera, no time overlap, far apart on the ground: still allowed to merge.
+    e = unit(1)
+    ts = as_dict(G("C1", 0, range(0, 50, 5), (0, 0), e), G("C1", 1, range(55, 100, 5), (9, 9), e))
+    m = cluster_tracks(ts, 0.6, geo=GeoGate())
+    assert m[("C1", 0)] == m[("C1", 1)]
+
+
+def test_tracks_from_rows_ground():
+    from reid.geometry import make_camera
+
+    # Camera 10 m above the origin looking straight down; foot pixel (u, v) -> ((u - 50) / 100, (v - 50) / 100) m.
+    cam = make_camera("top", [[1000, 0, 50], [0, 1000, 50], [0, 0, 1]], np.zeros(5), [0, 0, 0], [0, 0, 1000])
+    rows = np.array([[0, 1, 40, 30, 20, 120, 1, -1, -1, -1], [5, 1, 140, 30, 20, 220, 1, -1, -1, -1]], float)
+    tr = tracks_from_rows("C1", rows, {}, cam)[("C1", 1)]
+    np.testing.assert_allclose(tr.ground[0], [0.0, 1.0], atol=1e-9)
+    np.testing.assert_allclose(tr.ground[5], [1.0, 2.0], atol=1e-9)
+    assert tracks_from_rows("C1", rows, {})[("C1", 1)].ground is None

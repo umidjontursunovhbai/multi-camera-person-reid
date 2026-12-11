@@ -74,7 +74,7 @@ Track IDs are per camera and still fragment a lot, because WILDTRACK frames are 
 
 Steps:
 
-1. For each track, OSNet x0_25 makes an embedding: the mean over up to 10 crops.
+1. For each track, OSNet (x1_0 by default, set by `reid_model` in the config) makes an embedding: the mean over up to 10 crops.
 2. Greedy average-linkage clustering on cosine similarity merges tracks into global ids.
 3. Two tracks from the same camera that overlap in time can never merge (cannot-link). Same-camera fragments that do not overlap may merge.
 
@@ -103,6 +103,35 @@ IDF1 per camera at 0.65:
 |---|---|---|---|---|---|---|---|
 | 0.268 | 0.244 | 0.259 | 0.230 | 0.333 | 0.269 | 0.454 | 0.163 |
 
-Limits: the threshold was tuned on the same GT it is scored on (no separate split). GT covers only the annotated ground area, so people outside it count as false positives. Detection recall is 34-69% per camera, which caps IDF1.
+### Ground-plane geometry
 
-Next steps: ground-plane position from calibration, a stronger ReID model, filtering detections outside the annotated area.
+The WILDTRACK calibrations project each box's foot point to the ground plane. Median error vs GT is 0.09 m over 42,721 boxes (using `intrinsic_zero`).
+
+```bash
+# keep detections inside the 12x36 m annotated area (+0.5 m margin); writes outputs/tracks_area
+.venv/bin/python -m reid.area_filter --config configs/wildtrack.yaml
+# match with the geometry gate
+.venv/bin/python -m reid.match --config configs/wildtrack.yaml --tracks-dir outputs/tracks_area \
+  --reid-model osnet_x1_0_msmt17.pt --geo --threshold 0.80
+```
+
+Gate: for two tracks from different cameras that overlap in time, the median ground distance over shared frames decides. Below 1.0 m the pair gets +0.1 similarity; above 2.5 m it is a cannot-link. Tune with `--geo-near`, `--geo-far` and `--geo-boost`.
+
+### Ablation
+
+Multi-camera IDF1 on WILDTRACK (313 GT persons):
+
+| Setup | Best threshold | Global IDs | IDF1 |
+|---|---|---|---|
+| No cross-camera linking | - | - | 0.133 |
+| OSNet x0_25 | 0.65 | 159 | 0.163 |
+| OSNet x1_0 | 0.80 | 425 | 0.169 |
+| + area filter (x1_0) | 0.75 | 303 | 0.215 |
+| + area filter + geometry (x0_25) | 0.65 | 241 | 0.223 |
+| + area filter + geometry (x1_0) | 0.80 | 436 | 0.261 |
+
+The threshold sweep and per-camera table above are for OSNet x0_25 without the area filter or geometry.
+
+Limits: thresholds were tuned on the same GT they are scored on (no separate split). Matching still under-merges: 436 global ids vs 313 persons. Detection recall is low on C1 and C6, which caps IDF1.
+
+Next steps: a stronger near-pair boost or a looser far gate (both untested), and better detection recall on C1 and C6.

@@ -6,10 +6,14 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from reid.embed import load_embeddings, read_mot
+
+if TYPE_CHECKING:
+    from reid.geometry import Camera
 
 Key = tuple[str, int]  # (camera, per-camera track id)
 
@@ -22,37 +26,105 @@ class Track:
     last: int  # last frame
     n: int  # number of rows (boxes)
     emb: np.ndarray | None  # L2-normalized embedding, None if no usable crop
+    ground: dict[int, np.ndarray] | None = None  # frame -> foot point (x, y) in meters
 
 
-def tracks_from_rows(cam: str, rows: np.ndarray, emb: dict[int, np.ndarray]) -> dict[Key, Track]:
-    """Track info per (cam, tid) from MOT rows and per-track embeddings."""
+@dataclass
+class GeoGate:
+    """Ground-plane rule for cross-camera pairs that share frames.
+
+    Median foot-point distance over shared frames: below `near` adds `boost` to
+    the pair's similarity, above `far` forbids the pair. Pairs with fewer than
+    `min_shared` shared frames keep plain appearance similarity.
+    """
+
+    near: float = 1.0
+    far: float = 2.5
+    boost: float = 0.1
+    min_shared: int = 3
+
+
+def tracks_from_rows(cam: str, rows: np.ndarray, emb: dict[int, np.ndarray],
+                     camera: Camera | None = None) -> dict[Key, Track]:
+    """Track info per (cam, tid) from MOT rows and per-track embeddings.
+
+    With a camera, each track also gets its per-frame ground foot points.
+    """
     out: dict[Key, Track] = {}
     if len(rows) == 0:
         return out
+    ground_xy = None
+    if camera is not None:
+        from reid.geometry import foot_to_ground
+
+        x, y, w, h = rows[:, 2], rows[:, 3], rows[:, 4], rows[:, 5]
+        ground_xy = foot_to_ground(camera, np.column_stack([x, y, x + w, y + h]))
     tids = rows[:, 1].astype(int)
     for tid in np.unique(tids):
-        frames = rows[tids == tid, 0]
+        sel = tids == tid
+        frames = rows[sel, 0]
+        ground = None
+        if ground_xy is not None:
+            ground = {int(f): xy for f, xy in zip(frames, ground_xy[sel])}
         out[(cam, int(tid))] = Track(cam, int(tid), int(frames.min()), int(frames.max()),
-                                     len(frames), emb.get(int(tid)))
+                                     len(frames), emb.get(int(tid)), ground)
     return out
 
 
-def load_tracks(tracks_dir: str | Path, emb_dir: str | Path, cams) -> dict[Key, Track]:
+def load_tracks(tracks_dir: str | Path, emb_dir: str | Path, cams,
+                calibrations: dict[str, Camera] | None = None) -> dict[Key, Track]:
     tracks: dict[Key, Track] = {}
     for cam in cams:
         rows = read_mot(Path(tracks_dir) / f"{cam}.txt")
-        tracks.update(tracks_from_rows(cam, rows, load_embeddings(Path(emb_dir) / f"{cam}.npz")))
+        camera = calibrations[cam] if calibrations is not None else None
+        tracks.update(tracks_from_rows(cam, rows, load_embeddings(Path(emb_dir) / f"{cam}.npz"),
+                                       camera))
     return tracks
 
 
-def cluster_tracks(tracks: dict[Key, Track], threshold: float, min_len: int = 3) -> dict[Key, int]:
+def ground_distance(a: Track, b: Track, min_shared: int = 3) -> float | None:
+    """Median ground distance (m) over frames both tracks cover; None if fewer than min_shared."""
+    if a.ground is None or b.ground is None:
+        return None
+    shared = a.ground.keys() & b.ground.keys()
+    if len(shared) < min_shared:
+        return None
+    pa = np.array([a.ground[f] for f in shared])
+    pb = np.array([b.ground[f] for f in shared])
+    return float(np.median(np.linalg.norm(pa - pb, axis=1)))
+
+
+def _geo_adjust(trks: list[Track], geo: GeoGate) -> tuple[np.ndarray, np.ndarray]:
+    """Pairwise similarity boost and cannot-link mask from the ground-plane gate."""
+    m = len(trks)
+    boost = np.zeros((m, m))
+    far = np.zeros((m, m), dtype=bool)
+    for i in range(m):
+        for j in range(i + 1, m):
+            a, b = trks[i], trks[j]
+            if a.cam == b.cam or a.first > b.last or b.first > a.last:
+                continue
+            d = ground_distance(a, b, geo.min_shared)
+            if d is None:
+                continue
+            if d < geo.near:
+                boost[i, j] = boost[j, i] = geo.boost
+            elif d > geo.far:
+                far[i, j] = far[j, i] = True
+    return boost, far
+
+
+def cluster_tracks(tracks: dict[Key, Track], threshold: float, min_len: int = 3,
+                   geo: GeoGate | None = None) -> dict[Key, int]:
     """Greedy average-linkage clustering on cosine similarity.
 
     Merges the most similar pair of clusters while their average similarity is
     >= threshold. Two clusters never merge if they hold two tracks of the same
     camera whose frame ranges overlap. Tracks with fewer than min_len rows (or no
-    embedding) keep their own id. Returns (cam, tid) -> global id in 0..K-1,
-    numbered by each cluster's smallest key.
+    embedding) keep their own id. With `geo`, cross-camera pairs that share
+    frames get a similarity boost when their ground paths are close and a
+    cannot-link when they are far apart (see GeoGate). Returns (cam, tid) ->
+    global id in 0..K-1, numbered by each cluster's smallest key.
     """
     keys = sorted(tracks)
     elig = [k for k in keys if tracks[k].n >= min_len and tracks[k].emb is not None]
@@ -68,6 +140,10 @@ def cluster_tracks(tracks: dict[Key, Track], threshold: float, min_len: int = 3)
         last = np.array([tracks[k].last for k in elig])
         cannot = (cams[:, None] == cams[None, :]) & (first[:, None] <= last[None, :]) & (
             first[None, :] <= last[:, None])
+        if geo is not None:
+            boost, far = _geo_adjust([tracks[k] for k in elig], geo)
+            S += boost
+            cannot |= far
         active = np.ones(m, dtype=bool)
         members = [[i] for i in range(m)]
 
@@ -121,8 +197,9 @@ def write_global_tracks(tracks_dir: str | Path, mapping: dict[Key, int], out_dir
         write_mot(out, Path(out_dir) / f"{cam}.txt")
 
 
-def ensure_embeddings(cfg, tracks_dir: Path, emb_dir: Path, device: str) -> None:
-    """Compute outputs/embeddings/<cam>.npz for cameras that miss it."""
+def ensure_embeddings(cfg, tracks_dir: Path, emb_dir: Path, device: str,
+                      reid_model: str | None = None) -> None:
+    """Compute <emb_dir>/<cam>.npz for cameras that miss it."""
     from reid.embed import embed_tracks, make_encoder, save_embeddings
 
     encoder = None
@@ -131,11 +208,11 @@ def ensure_embeddings(cfg, tracks_dir: Path, emb_dir: Path, device: str) -> None
         if path.exists():
             continue
         if encoder is None:
-            encoder = make_encoder(cfg.reid_model, device)
+            encoder = make_encoder(reid_model or cfg.reid_model, device)
         t0 = time.time()
         emb = embed_tracks(cam_dir, read_mot(tracks_dir / f"{cam}.txt"), encoder)
         save_embeddings(path, emb)
-        print(f"{cam}: {len(emb)} track embeddings in {time.time() - t0:.1f}s")
+        print(f"{cam}: {len(emb)} track embeddings in {time.time() - t0:.1f}s", flush=True)
 
 
 def _evaluate(gt, tracks_dir: Path, mapping, cams, out_dir: Path):
@@ -160,19 +237,37 @@ def main() -> None:
     p.add_argument("--sweep", help="comma-separated thresholds; prints multi-camera IDF1 per value")
     p.add_argument("--min-len", type=int, default=3)
     p.add_argument("--tracks-dir", default="outputs/tracks")
-    p.add_argument("--emb-dir", default="outputs/embeddings")
+    p.add_argument("--emb-dir", default="outputs/embeddings",
+                   help="embeddings root; files go to <emb-dir>/<tracks dir name>/<model stem>/<cam>.npz")
+    p.add_argument("--reid-model", help="ReID weights file in weights/ (default: config)")
     p.add_argument("--out-dir", default="outputs/global_tracks")
     p.add_argument("--device", default="cuda:0")
+    p.add_argument("--geo", action="store_true", help="use the ground-plane gate for cross-camera pairs")
+    p.add_argument("--geo-near", type=float, default=1.0, help="median distance (m) below which to boost")
+    p.add_argument("--geo-far", type=float, default=2.5, help="median distance (m) above which to cannot-link")
+    p.add_argument("--geo-boost", type=float, default=0.1, help="similarity added to near pairs")
     args = p.parse_args()
 
     cfg = load_config(args.config)
-    ann_dir = yaml.safe_load(Path(args.config).read_text()).get(
-        "annotations", "data/wildtrack/Wildtrack_dataset/annotations_positions")
-    tracks_dir, emb_dir = Path(args.tracks_dir), Path(args.emb_dir)
+    raw = yaml.safe_load(Path(args.config).read_text())
+    ann_dir = raw.get("annotations", "data/wildtrack/Wildtrack_dataset/annotations_positions")
+    reid_model = args.reid_model or cfg.reid_model
+    tracks_dir = Path(args.tracks_dir)
+    emb_dir = Path(args.emb_dir) / tracks_dir.name / Path(reid_model).stem
     cams = [c for c in CAMS if c in cfg.cameras]
 
-    ensure_embeddings(cfg, tracks_dir, emb_dir, args.device)
-    tracks = load_tracks(tracks_dir, emb_dir, cams)
+    t0 = time.time()
+    ensure_embeddings(cfg, tracks_dir, emb_dir, args.device, reid_model)
+    print(f"{reid_model}: embeddings ready in {time.time() - t0:.1f}s")
+    geo = None
+    calibrations = None
+    if args.geo:
+        from reid.geometry import load_calibrations
+
+        geo = GeoGate(args.geo_near, args.geo_far, args.geo_boost)
+        calibrations = load_calibrations(raw["calibrations"])
+        print(f"geometry gate: near {geo.near} m, far {geo.far} m, boost {geo.boost}")
+    tracks = load_tracks(tracks_dir, emb_dir, cams, calibrations)
     gt = load_gt(ann_dir, tuple(cams))
     n_gt = len({int(i) for cam in gt.values() for ids, _ in cam.values() for i in ids})
     print(f"{len(tracks)} tracks, {n_gt} GT persons")
@@ -182,7 +277,7 @@ def main() -> None:
         with tempfile.TemporaryDirectory() as tmp:
             for th in [float(x) for x in args.sweep.split(",")]:
                 t0 = time.time()
-                mapping = cluster_tracks(tracks, th, args.min_len)
+                mapping = cluster_tracks(tracks, th, args.min_len, geo)
                 secs = time.time() - t0
                 df = _evaluate(gt, tracks_dir, mapping, cams, Path(tmp))
                 k = len(set(mapping.values()))
@@ -191,7 +286,7 @@ def main() -> None:
 
     th = cfg.match_threshold if args.threshold is None else args.threshold
     t0 = time.time()
-    mapping = cluster_tracks(tracks, th, args.min_len)
+    mapping = cluster_tracks(tracks, th, args.min_len, geo)
     print(f"threshold {th}: {len(set(mapping.values()))} global ids, clustering {time.time() - t0:.2f}s")
     df = _evaluate(gt, tracks_dir, mapping, cams, Path(args.out_dir))
     print(df.round(4).to_string())
