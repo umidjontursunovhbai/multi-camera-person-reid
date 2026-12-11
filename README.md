@@ -5,7 +5,7 @@ Track people across several cameras and give each person one global ID.
 Pipeline:
 
 1. Detect people in each camera (YOLO11).
-2. Track them inside each camera (ByteTrack / BoT-SORT).
+2. Track them inside each camera (BoostTrack by default, ByteTrack optional).
 3. Extract appearance embeddings (OSNet).
 4. Match tracks across cameras to assign global IDs.
 
@@ -43,7 +43,7 @@ The dataset is not part of this repo (`data/` is gitignored).
 
 ## Per-camera tracking
 
-YOLO11s (person class only) detects people, and ByteTrack (BoxMOT) links them into tracks inside each camera.
+YOLO11s (person class only) detects people, and BoostTrack (BoxMOT) links them into tracks inside each camera. BoostTrack uses OSNet x1_0 appearance features, `det_thresh` 0.3 and `use_cmc` False. ByteTrack is still available: set `tracker:` in `configs/wildtrack.yaml` or pass `--tracker`.
 
 ```bash
 .venv/bin/python scripts/run_tracking.py --config configs/wildtrack.yaml
@@ -54,15 +54,29 @@ The frame number is the WILDTRACK file number (0, 5, 10, ...).
 
 Speed on a GTX 1650 (FP32, 1920x1080 at imgsz 1280, 401 frames per camera):
 
-| Camera | FPS | Track IDs |
+| Camera | BoostTrack FPS | ByteTrack FPS |
 |---|---|---|
-| C1 | 9.9 | 146 |
-| C2 | 11.5 | 195 |
-| C3 | 10.6 | 187 |
-| C4 | 10.9 | 136 |
-| C5 | 10.9 | 171 |
-| C6 | 11.2 | 125 |
-| C7 | 11.1 | 135 |
+| C1 | 5.4 | 9.9 |
+| C2 | 5.3 | 11.5 |
+| C3 | 4.5 | 10.6 |
+| C4 | 5.6 | 10.9 |
+| C5 | 5.0 | 10.9 |
+| C6 | 5.1 | 11.2 |
+| C7 | 5.2 | 11.1 |
+
+Per-camera IDF1 and ID switches (`outputs/tracks_area`, per-camera ids):
+
+| Camera | IDF1 ByteTrack | IDF1 BoostTrack | Switches ByteTrack | Switches BoostTrack |
+|---|---|---|---|---|
+| C1 | 0.310 | 0.439 | 369 | 138 |
+| C2 | 0.391 | 0.507 | 561 | 163 |
+| C3 | 0.319 | 0.483 | 767 | 126 |
+| C4 | 0.302 | 0.390 | 195 | 32 |
+| C5 | 0.539 | 0.611 | 306 | 48 |
+| C6 | 0.354 | 0.438 | 251 | 99 |
+| C7 | 0.527 | 0.601 | 95 | 44 |
+
+Total ID switches drop from 3403 to 1388. ByteTrack uses motion only, so it swaps identities when people occlude each other. A swapped track also blocks cross-camera merging: two same-camera tracks that overlap in time cannot share a global id, so the wrong half of a swapped track keeps its owner from merging.
 
 Track IDs are per camera and still fragment a lot, because WILDTRACK frames are 5 apart. Cross-camera matching comes next.
 
@@ -115,7 +129,7 @@ The WILDTRACK calibrations project each box's foot point to the ground plane. Me
   --reid-model osnet_x1_0_msmt17.pt --geo --threshold 0.80
 ```
 
-Gate: for two tracks from different cameras that overlap in time, the median ground distance over shared frames decides. Below 1.0 m the pair gets +0.1 similarity; above 2.5 m it is a cannot-link. Tune with `--geo-near`, `--geo-far` and `--geo-boost`.
+Gate: for two tracks from different cameras that overlap in time, the median ground distance over shared frames decides. Below 1.0 m the pair gets +0.3 similarity (default `--geo-boost` 0.3, with `match_threshold` 0.75); above 2.5 m it is a cannot-link. Tune with `--geo-near`, `--geo-far` and `--geo-boost`.
 
 ### Ablation
 
@@ -129,9 +143,14 @@ Multi-camera IDF1 on WILDTRACK (313 GT persons):
 | + area filter (x1_0) | 0.75 | 303 | 0.215 |
 | + area filter + geometry (x0_25) | 0.65 | 241 | 0.223 |
 | + area filter + geometry (x1_0) | 0.80 | 436 | 0.261 |
+| + BoostTrack tracker, geo boost 0.3 | 0.75 | 849 | 0.435 |
 
 The threshold sweep and per-camera table above are for OSNet x0_25 without the area filter or geometry.
 
-Limits: thresholds were tuned on the same GT they are scored on (no separate split). Matching still under-merges: 436 global ids vs 313 persons. Detection recall is low on C1 and C6, which caps IDF1.
+Limits:
+- BoostTrack runs at about half the speed of ByteTrack (about 5 FPS per camera).
+- Matching still under-merges: 849 global ids vs 313 persons.
+- Detection recall dropped on C2 to C6 with BoostTrack, likely because `min_hits` needs several hits and WILDTRACK frames are 5 apart.
+- Thresholds were tuned on the same GT they are scored on (no separate split).
 
-Next steps: a stronger near-pair boost or a looser far gate (both untested), and better detection recall on C1 and C6.
+Next steps: better detection recall (C1, C6, and C2-C6 after the tracker change), and fewer cross-camera fragments (849 global ids vs 313 persons).

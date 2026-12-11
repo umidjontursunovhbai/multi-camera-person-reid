@@ -40,7 +40,7 @@ class GeoGate:
 
     near: float = 1.0
     far: float = 2.5
-    boost: float = 0.1
+    boost: float = 0.3
     min_shared: int = 3
 
 
@@ -245,7 +245,7 @@ def main() -> None:
     p.add_argument("--geo", action="store_true", help="use the ground-plane gate for cross-camera pairs")
     p.add_argument("--geo-near", type=float, default=1.0, help="median distance (m) below which to boost")
     p.add_argument("--geo-far", type=float, default=2.5, help="median distance (m) above which to cannot-link")
-    p.add_argument("--geo-boost", type=float, default=0.1, help="similarity added to near pairs")
+    p.add_argument("--geo-boost", type=float, default=0.3, help="similarity added to near pairs")
     args = p.parse_args()
 
     cfg = load_config(args.config)
