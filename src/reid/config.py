@@ -10,6 +10,8 @@ class Config:
     detector: str
     reid_model: str
     match_threshold: float
+    tracker: str = "boosttrack"
+    tracker_det_thresh: float = 0.3
 
 
 def load_config(path: str | Path) -> Config:
@@ -19,4 +21,6 @@ def load_config(path: str | Path) -> Config:
         detector=raw["detector"],
         reid_model=raw["reid_model"],
         match_threshold=float(raw["match_threshold"]),
+        tracker=raw.get("tracker", "boosttrack"),
+        tracker_det_thresh=float(raw.get("tracker_det_thresh", 0.3)),
     )

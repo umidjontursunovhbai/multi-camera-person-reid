@@ -1,4 +1,4 @@
-"""Per-camera person detection (YOLO11) and tracking (ByteTrack via BoxMOT)."""
+"""Per-camera person detection (YOLO11) and tracking (BoostTrack or ByteTrack via BoxMOT)."""
 
 import time
 from pathlib import Path
@@ -20,16 +20,38 @@ def frame_paths(cam_dir: str | Path) -> list[Path]:
     return sorted(Path(cam_dir).glob("*.png")) + sorted(Path(cam_dir).glob("*.jpg"))
 
 
-def track_camera(cam_dir, detector, conf: float = 0.3, imgsz: int = 1280, device=0, on_frame=None):
+TRACKERS = ("boosttrack", "bytetrack")
+
+
+def make_tracker(name: str = "boosttrack", det_thresh: float = 0.3,
+                 reid_model: str = "osnet_x1_0_msmt17.pt", device=0):
+    """Build a BoxMOT tracker.
+
+    boosttrack uses appearance (OSNet ReID) to keep identities through
+    occlusions; bytetrack is motion only. Cameras are static, so camera
+    motion compensation is off. det_thresh applies to boosttrack only.
+    """
+    import boxmot
+
+    if name == "bytetrack":
+        return boxmot.ByteTrack()
+    if name == "boosttrack":
+        # FP32: GTX 16xx cards give NaN outputs in FP16.
+        reid = boxmot.ReIDConfig(model=str(Path("weights") / reid_model), device=f"cuda:{device}",
+                                 precision="fp32", allow_download=False)
+        return boxmot.BoostTrack(boxmot.BoostTrackConfig(det_thresh=det_thresh, use_cmc=False), reid=reid)
+    raise ValueError(f"unknown tracker {name!r}, expected one of {TRACKERS}")
+
+
+def track_camera(cam_dir, detector, conf: float = 0.3, imgsz: int = 1280, device=0, on_frame=None,
+                 tracker: str = "boosttrack", det_thresh: float = 0.3, reid_model: str = "osnet_x1_0_msmt17.pt"):
     """Detect and track people in one camera's frames.
 
     Returns (rows, fps). Frame index is the number in the file name.
     on_frame(frame_idx, image, tracks) is called for each frame if given.
     """
     # FP32: GTX 16xx cards give NaN boxes in FP16.
-    from boxmot import ByteTrack
-
-    tracker = ByteTrack()
+    tracker = make_tracker(tracker, det_thresh, reid_model, device)
     rows = []
     paths = frame_paths(cam_dir)
     start = time.perf_counter()

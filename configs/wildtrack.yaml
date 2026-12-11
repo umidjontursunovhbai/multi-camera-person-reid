@@ -10,5 +10,7 @@ cameras:
 annotations: data/wildtrack/Wildtrack_dataset/annotations_positions
 calibrations: data/wildtrack/Wildtrack_dataset/calibrations
 detector: yolo11s.pt  # COCO person class only, fits a 4 GB GPU
-reid_model: osnet_x1_0_msmt17.pt
-match_threshold: 0.80  # cosine similarity, tuned on WILDTRACK GT with area filter and geometry gate
+reid_model: osnet_x1_0_msmt17.pt  # weights/<file>; also used by BoostTrack
+tracker: boosttrack  # boosttrack (appearance-aware) or bytetrack (motion only)
+tracker_det_thresh: 0.3  # BoostTrack min detection score to start/update tracks
+match_threshold: 0.75  # cosine similarity, tuned on WILDTRACK GT with BoostTrack, area filter and geometry gate (boost 0.3)

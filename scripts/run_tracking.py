@@ -16,12 +16,15 @@ def main():
     ap.add_argument("--samples", default="assets", help="where to save sample frames")
     ap.add_argument("--sample-cams", default="C1,C4,C7")
     ap.add_argument("--sample-frame", type=int, default=1000)
+    ap.add_argument("--tracker", choices=["boosttrack", "bytetrack"], help="default: config")
     args = ap.parse_args()
 
     from ultralytics import YOLO
 
     cfg = load_config(args.config)
     detector = YOLO(cfg.detector)
+    tracker = args.tracker or cfg.tracker
+    print(f"tracker: {tracker}")
     sample_cams = set(args.sample_cams.split(","))
     for cam, cam_dir in cfg.cameras.items():
         def on_frame(idx, img, tracks, cam=cam):
@@ -31,7 +34,8 @@ def main():
                 Path(args.samples).mkdir(parents=True, exist_ok=True)
                 cv2.imwrite(f"{args.samples}/tracks_{cam}.jpg", out, [cv2.IMWRITE_JPEG_QUALITY, 80])
 
-        rows, fps = track_camera(cam_dir, detector, on_frame=on_frame)
+        rows, fps = track_camera(cam_dir, detector, on_frame=on_frame, tracker=tracker,
+                                 det_thresh=cfg.tracker_det_thresh, reid_model=cfg.reid_model)
         write_mot(rows, Path(args.out) / f"{cam}.txt")
         ids = len({r[1] for r in rows})
         print(f"{cam}: {fps:.1f} FPS, {len(rows)} boxes, {ids} track IDs")
