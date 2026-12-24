@@ -9,6 +9,7 @@ def test_load_config():
     cfg = load_config(Path(__file__).parents[1] / "configs" / "wildtrack.yaml")
     assert set(cfg.cameras) == {f"C{i}" for i in range(1, 8)}
     assert 0 < cfg.match_threshold < 1
+    assert cfg.linking == "mean"
 
 
 def test_tracker_fields(tmp_path):
@@ -28,6 +29,7 @@ def test_chirla_config_recording():
     path = Path(__file__).parents[1] / "configs" / "chirla.yaml"
     cfg = load_config(path)
     assert (cfg.dataset, cfg.recording, cfg.frame_step) == ("chirla", "seq_002", 3)
+    assert cfg.linking == "sets"
     assert set(cfg.cameras) == {f"C{i}" for i in range(1, 8)}
     assert cfg.cameras["C1"] == Path("data/chirla/frames/seq_002/C1")
     other = load_config(path, "seq_004")
@@ -53,3 +55,11 @@ def test_output_dirs():
 def test_recording_needs_a_recording_config():
     with pytest.raises(ValueError, match="seq_004"):
         load_config(Path(__file__).parents[1] / "configs" / "wildtrack.yaml", "seq_004")
+
+
+def test_crops_per_track_must_be_positive(tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_text("cameras: {C1: x}\ndetector: d.pt\nreid_model: r.pt\nmatch_threshold: 0.7\n"
+                 "linking: sets\ncrops_per_track: 0\n")
+    with pytest.raises(ValueError, match="crops_per_track"):
+        load_config(p)

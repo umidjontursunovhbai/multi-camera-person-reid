@@ -169,23 +169,35 @@ Put a recording's files in `data/chirla/videos/seq_XXX/` and `data/chirla/annota
 
 Results go to `outputs/tracks/seq_004` and `outputs/global_tracks/seq_004`. Only the sampled frames are scored. `--geo` does not work here, because CHIRLA has no camera calibration.
 
-Baseline, with the WILDTRACK settings and nothing tuned on CHIRLA:
+Multi-camera IDF1. Both columns use the same tracks, only the linking differs:
 
-| Recording | People | Global IDs | Multi-camera IDF1 | Recall | Precision | ID switches |
-|---|---|---|---|---|---|---|
-| seq_002 | 9 | 30 | 0.586 | 0.815 | 0.938 | 67 |
-| seq_004 | 8 | 94 | 0.592 | 0.896 | 0.946 | 188 |
+| Recording | People | Baseline IDF1 | Baseline IDs | Crop-set linking IDF1 | Crop-set linking IDs | Recall | Precision |
+|---|---|---|---|---|---|---|---|
+| seq_002 (tuned on) | 9 | 0.586 | 30 | 0.749 | 12 | 0.815 | 0.938 |
+| seq_004 (tuned on) | 8 | 0.592 | 94 | 0.876 | 21 | 0.896 | 0.946 |
+| seq_000 (check) | 8 | 0.666 | 58 | 0.858 | 18 | 0.919 | 0.933 |
+| seq_026 (check) | 10 | 0.574 | 112 | 0.693 | 26 | 0.814 | 0.945 |
 
-IDF1 per camera:
+The baseline is the WILDTRACK method and settings: `--linking mean --threshold 0.75`. No setting was tuned on the two check recordings.
+
+Crop-set linking (`linking: sets` in the config, `src/reid/link.py`):
+
+1. Keep up to 40 crops per track. Two tracks are as similar as their 5 best-matching crops, in both directions.
+2. Cluster the long tracks (20 boxes or more) first, then give each short piece to the most similar cluster.
+3. Two tracks of one camera that overlap for more than 20 frames, or more than 20% of the shorter one, are two people.
+
+The threshold of 0.6 is low: clusters mostly stop growing because of rule 3. This fits a closed office, and needs a new check in places with many short visits.
+
+IDF1 per camera with crop-set linking:
 
 | Recording | C1 | C2 | C3 | C4 | C5 | C6 | C7 |
 |---|---|---|---|---|---|---|---|
-| seq_002 | 0.173 | 0.963 | 0.793 | 0.653 | - | - | - |
-| seq_004 | 0.698 | 0.896 | 0.806 | 0.740 | 0.701 | 0.782 | 0.817 |
+| seq_002 | 0.114 | 0.963 | 0.833 | 0.855 | - | - | - |
+| seq_004 | 0.825 | 0.913 | 0.945 | 0.928 | 0.784 | 0.847 | 0.927 |
+| seq_000 | 0.688 | 0.937 | 0.914 | 0.827 | 0.928 | 0.648 | 0.774 |
+| seq_026 | 0.674 | 0.896 | 0.797 | 0.830 | 0.714 | 0.851 | 0.873 |
 
 In seq_002 nobody walks past C5, C6 and C7. The low C1 score there is one person who sits still, half hidden by a door frame.
-
-The biggest loss is linking tracks of the same person. On seq_004, linking the same tracks perfectly would give 0.906.
 
 Tracking speed on seq_004 is 12.5-16.9 FPS per camera (GTX 1650, 1080x720 frames at imgsz 1280).
 

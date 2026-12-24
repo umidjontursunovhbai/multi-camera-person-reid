@@ -114,6 +114,55 @@ def _geo_adjust(trks: list[Track], geo: GeoGate) -> tuple[np.ndarray, np.ndarray
     return boost, far
 
 
+def average_linkage(similarity: np.ndarray, cannot: np.ndarray, threshold: float) -> list[list[int]]:
+    """Merge the most similar pair of clusters while their average similarity is >= threshold.
+
+    `cannot` marks pairs that must never share a cluster. Returns the members of each cluster.
+    """
+    m = len(similarity)
+    if m == 0:
+        return []
+    S = similarity.copy()  # sum of pairwise similarities between clusters
+    cannot = cannot.copy()
+    size = np.ones(m)
+    active = np.ones(m, dtype=bool)
+    members = [[i] for i in range(m)]
+
+    A = S / np.outer(size, size)
+    A[cannot] = -np.inf
+    np.fill_diagonal(A, -np.inf)
+    while True:
+        flat = int(np.argmax(A))
+        i, j = divmod(flat, m)
+        if not A[i, j] >= threshold:
+            break
+        if j < i:
+            i, j = j, i
+        # merge j into i
+        S[i] += S[j]
+        S[:, i] = S[i]
+        size[i] += size[j]
+        cannot[i] |= cannot[j]
+        cannot[:, i] = cannot[i]
+        members[i] += members[j]
+        members[j] = []
+        active[j] = False
+        row = S[i] / (size[i] * size)
+        row[cannot[i] | ~active] = -np.inf
+        row[i] = -np.inf
+        A[i] = row
+        A[:, i] = row
+        A[j] = -np.inf
+        A[:, j] = -np.inf
+    return [members[i] for i in np.flatnonzero(active)]
+
+
+def number_clusters(rep: dict[Key, Key]) -> dict[Key, int]:
+    """Turn a representative key per track into ids 0..K-1, numbered by representative."""
+    gid = {r: g for g, r in enumerate(sorted(set(rep.values())))}
+    return {k: gid[r] for k, r in rep.items()}
+
+
 def cluster_tracks(tracks: dict[Key, Track], threshold: float, min_len: int = 3,
                    geo: GeoGate | None = None) -> dict[Key, int]:
     """Greedy average-linkage clustering on cosine similarity.
@@ -133,8 +182,7 @@ def cluster_tracks(tracks: dict[Key, Track], threshold: float, min_len: int = 3,
 
     if m > 1:
         X = np.stack([tracks[k].emb for k in elig]).astype(np.float64)
-        S = X @ X.T  # sum of pairwise similarities between clusters
-        size = np.ones(m)
+        S = X @ X.T
         cams = np.array([tracks[k].cam for k in elig])
         first = np.array([tracks[k].first for k in elig])
         last = np.array([tracks[k].last for k in elig])
@@ -144,43 +192,12 @@ def cluster_tracks(tracks: dict[Key, Track], threshold: float, min_len: int = 3,
             boost, far = _geo_adjust([tracks[k] for k in elig], geo)
             S += boost
             cannot |= far
-        active = np.ones(m, dtype=bool)
-        members = [[i] for i in range(m)]
-
-        A = S / np.outer(size, size)
-        A[cannot] = -np.inf
-        np.fill_diagonal(A, -np.inf)
-        while True:
-            flat = int(np.argmax(A))
-            i, j = divmod(flat, m)
-            if not A[i, j] >= threshold:
-                break
-            if j < i:
-                i, j = j, i
-            # merge j into i
-            S[i] += S[j]
-            S[:, i] = S[i]
-            size[i] += size[j]
-            cannot[i] |= cannot[j]
-            cannot[:, i] = cannot[i]
-            members[i] += members[j]
-            members[j] = []
-            active[j] = False
-            row = S[i] / (size[i] * size)
-            row[cannot[i] | ~active] = -np.inf
-            row[i] = -np.inf
-            A[i] = row
-            A[:, i] = row
-            A[j] = -np.inf
-            A[:, j] = -np.inf
-        for i in np.flatnonzero(active):
-            rep = min(elig[t] for t in members[i])
-            for t in members[i]:
+        for members in average_linkage(S, cannot, threshold):
+            rep = min(elig[t] for t in members)
+            for t in members:
                 parent[elig[t]] = rep
 
-    reps = sorted(set(parent.values()))
-    gid = {r: g for g, r in enumerate(reps)}
-    return {k: gid[parent[k]] for k in keys}
+    return number_clusters(parent)
 
 
 def write_global_tracks(tracks_dir: str | Path, mapping: dict[Key, int], out_dir: str | Path,
@@ -197,19 +214,21 @@ def write_global_tracks(tracks_dir: str | Path, mapping: dict[Key, int], out_dir
         write_mot(out, Path(out_dir) / f"{cam}.txt")
 
 
-def embeddings_dir(root: str | Path, tracks_dir: Path, reid_model: str, recording: str | None = None) -> Path:
+def embeddings_dir(root: str | Path, tracks_dir: Path, reid_model: str, recording: str | None = None,
+                   crops: int | None = None) -> Path:
     """<root>/<tracks dir name>/<model stem>; with recordings, <tracks parent>/<tracks dir name> as the middle part.
 
     The last folder is then only the recording name, which all tracker variants share.
+    With `crops` (features kept per crop) the model stem gets a -crops<n> ending.
     """
     name = Path(tracks_dir.parent.name) / tracks_dir.name if recording else Path(tracks_dir.name)
-    return Path(root) / name / Path(reid_model).stem
+    return Path(root) / name / (Path(reid_model).stem + (f"-crops{crops}" if crops else ""))
 
 
 def ensure_embeddings(cfg, tracks_dir: Path, emb_dir: Path, device: str,
-                      reid_model: str | None = None) -> None:
-    """Compute <emb_dir>/<cam>.npz for cameras that miss it."""
-    from reid.embed import embed_tracks, make_encoder, save_embeddings
+                      reid_model: str | None = None, crops: int | None = None) -> None:
+    """Compute <emb_dir>/<cam>.npz for cameras that miss it. With `crops`, keep that many crops per track."""
+    from reid.embed import embed_crops, embed_tracks, make_encoder, save_crops, save_embeddings
 
     encoder = None
     for cam, cam_dir in cfg.cameras.items():
@@ -219,8 +238,13 @@ def ensure_embeddings(cfg, tracks_dir: Path, emb_dir: Path, device: str,
         if encoder is None:
             encoder = make_encoder(reid_model or cfg.reid_model, device)
         t0 = time.time()
-        emb = embed_tracks(cam_dir, read_mot(tracks_dir / f"{cam}.txt"), encoder)
-        save_embeddings(path, emb)
+        rows = read_mot(tracks_dir / f"{cam}.txt")
+        if crops:
+            emb = embed_crops(cam_dir, rows, encoder, crops)
+            save_crops(path, emb)
+        else:
+            emb = embed_tracks(cam_dir, rows, encoder)
+            save_embeddings(path, emb)
         print(f"{cam}: {len(emb)} track embeddings in {time.time() - t0:.1f}s", flush=True)
 
 
@@ -245,7 +269,8 @@ def main() -> None:
     p.add_argument("--recording", help="CHIRLA recording, e.g. seq_004 (default: config)")
     p.add_argument("--threshold", type=float, help="cosine similarity to merge (default: config)")
     p.add_argument("--sweep", help="comma-separated thresholds; prints multi-camera IDF1 per value")
-    p.add_argument("--min-len", type=int, default=3)
+    p.add_argument("--linking", choices=["mean", "sets"], help="how tracks are compared (default: config); the threshold stays the config's")
+    p.add_argument("--min-len", type=int, default=3, help="shorter tracks keep their own id (linking mean only)")
     p.add_argument("--tracks-dir", help="default: outputs/tracks, plus /<recording> for CHIRLA")
     p.add_argument("--emb-dir", default="outputs/embeddings",
                    help="embeddings root; files go to <emb-dir>/<tracks dir name>/<model stem>/<cam>.npz, "
@@ -266,11 +291,14 @@ def main() -> None:
     raw = yaml.safe_load(Path(args.config).read_text())
     if args.geo and "calibrations" not in raw:
         p.error(f"--geo needs camera calibrations, and {args.config} has none")
-    emb_dir = embeddings_dir(args.emb_dir, tracks_dir, reid_model, cfg.recording)
+    crops = cfg.crops_per_track if (args.linking or cfg.linking) == "sets" else None
+    if args.geo and crops:
+        p.error("--geo works only with --linking mean")
+    emb_dir = embeddings_dir(args.emb_dir, tracks_dir, reid_model, cfg.recording, crops)
     cams = [c for c in CAMS if c in cfg.cameras]
 
     t0 = time.time()
-    ensure_embeddings(cfg, tracks_dir, emb_dir, args.device, reid_model)
+    ensure_embeddings(cfg, tracks_dir, emb_dir, args.device, reid_model, crops)
     print(f"{reid_model}: embeddings ready in {time.time() - t0:.1f}s")
     geo = None
     calibrations = None
@@ -280,7 +308,19 @@ def main() -> None:
         geo = GeoGate(args.geo_near, args.geo_far, args.geo_boost)
         calibrations = load_calibrations(raw["calibrations"])
         print(f"geometry gate: near {geo.near} m, far {geo.far} m, boost {geo.boost}")
-    tracks = load_tracks(tracks_dir, emb_dir, cams, calibrations)
+    if crops:
+        from reid.embed import load_crops
+        from reid.link import crop_tracks, link_tracks
+
+        tracks = {}
+        for cam in cams:
+            tracks.update(crop_tracks(cam, read_mot(tracks_dir / f"{cam}.txt"), load_crops(emb_dir / f"{cam}.npz")))
+    else:
+        tracks = load_tracks(tracks_dir, emb_dir, cams, calibrations)
+
+    def cluster(th: float) -> dict[Key, int]:
+        return link_tracks(tracks, th) if crops else cluster_tracks(tracks, th, args.min_len, geo)
+
     gt = load_config_gt(cfg, tuple(cams))
     n_gt = len({int(i) for cam in gt.values() for ids, _ in cam.values() for i in ids})
     print(f"{len(tracks)} tracks, {n_gt} GT persons")
@@ -290,7 +330,7 @@ def main() -> None:
         with tempfile.TemporaryDirectory() as tmp:
             for th in [float(x) for x in args.sweep.split(",")]:
                 t0 = time.time()
-                mapping = cluster_tracks(tracks, th, args.min_len, geo)
+                mapping = cluster(th)
                 secs = time.time() - t0
                 df = _evaluate(gt, tracks_dir, mapping, cams, Path(tmp))
                 k = len(set(mapping.values()))
@@ -299,7 +339,7 @@ def main() -> None:
 
     th = cfg.match_threshold if args.threshold is None else args.threshold
     t0 = time.time()
-    mapping = cluster_tracks(tracks, th, args.min_len, geo)
+    mapping = cluster(th)
     print(f"threshold {th}: {len(set(mapping.values()))} global ids, clustering {time.time() - t0:.2f}s")
     df = _evaluate(gt, tracks_dir, mapping, cams, out_dir)
     print(df.round(4).to_string())

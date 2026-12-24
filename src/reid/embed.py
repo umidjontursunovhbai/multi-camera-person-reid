@@ -36,8 +36,8 @@ def pick_even(n: int, k: int) -> np.ndarray:
     return np.unique(np.linspace(0, n - 1, k).round().astype(int))
 
 
-def embed_tracks(cam_dir, mot_rows: np.ndarray, encoder, max_per_track: int = 10) -> dict[int, np.ndarray]:
-    """Mean L2-normalized appearance feature per track id.
+def embed_crops(cam_dir, mot_rows: np.ndarray, encoder, max_per_track: int) -> dict[int, np.ndarray]:
+    """Appearance features (k, D) of up to max_per_track crops per track id, in time order.
 
     Picks up to max_per_track boxes spread over each track's life, clips them
     to the image and skips boxes under MIN_SIDE px. Each image is read once.
@@ -69,9 +69,13 @@ def embed_tracks(cam_dir, mot_rows: np.ndarray, encoder, max_per_track: int = 10
         out = np.asarray(encoder(img, xyxy), dtype=np.float32)
         for (tid, _), f in zip(items, out):
             feats[tid].append(f)
+    return {tid: np.stack(fs) for tid, fs in feats.items()}
 
+
+def embed_tracks(cam_dir, mot_rows: np.ndarray, encoder, max_per_track: int = 10) -> dict[int, np.ndarray]:
+    """Mean L2-normalized appearance feature per track id, see embed_crops."""
     emb = {}
-    for tid, fs in feats.items():
+    for tid, fs in embed_crops(cam_dir, mot_rows, encoder, max_per_track).items():
         m = np.mean(fs, axis=0)
         emb[tid] = (m / (np.linalg.norm(m) + 1e-12)).astype(np.float32)
     return emb
@@ -88,3 +92,19 @@ def save_embeddings(path: str | Path, emb: dict[int, np.ndarray]) -> None:
 def load_embeddings(path: str | Path) -> dict[int, np.ndarray]:
     data = np.load(path)
     return {int(i): f for i, f in zip(data["ids"], data["feats"])}
+
+
+def save_crops(path: str | Path, crops: dict[int, np.ndarray]) -> None:
+    """Like save_embeddings, with one row per crop: the track id repeats."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tids = sorted(crops)
+    ids = np.repeat(np.array(tids, dtype=np.int64), [len(crops[t]) for t in tids])
+    feats = np.concatenate([crops[t] for t in tids]).astype(np.float32) if tids else np.empty((0, 512), np.float32)
+    np.savez(path, ids=ids, feats=feats)
+
+
+def load_crops(path: str | Path) -> dict[int, np.ndarray]:
+    data = np.load(path)
+    ids, feats = data["ids"], data["feats"]
+    return {int(t): feats[ids == t] for t in np.unique(ids)}

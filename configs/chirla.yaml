@@ -16,4 +16,6 @@ detector: yolo11s.pt
 reid_model: osnet_x1_0_msmt17.pt
 tracker: boosttrack
 tracker_det_thresh: 0.3
-match_threshold: 0.75  # same value as WILDTRACK, not tuned on CHIRLA
+linking: sets  # compare crops of two tracks, long tracks first (src/reid/link.py); "mean" is the WILDTRACK method
+crops_per_track: 40
+match_threshold: 0.6  # tuned on seq_002 and seq_004

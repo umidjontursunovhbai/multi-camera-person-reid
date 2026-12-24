@@ -170,3 +170,40 @@ def test_embeddings_dir_keeps_tracker_variants_apart():
     b = embeddings_dir("e", Path("outputs/tracks_bytetrack/seq_004"), model, "seq_004")
     assert a == Path("e/tracks/seq_004/osnet_x1_0_msmt17")
     assert a != b
+
+
+def reference_clusters(X, cannot, threshold):
+    """Slow average linkage, written independently, for comparison."""
+    groups = [[i] for i in range(len(X))]
+    S = X @ X.T
+    while True:
+        best = None
+        for a in range(len(groups)):
+            for b in range(a + 1, len(groups)):
+                if cannot[np.ix_(groups[a], groups[b])].any():
+                    continue
+                s = S[np.ix_(groups[a], groups[b])].mean()
+                if s >= threshold and (best is None or s > best[0]):
+                    best = (s, a, b)
+        if best is None:
+            return {frozenset(g) for g in groups}
+        groups[best[1]] += groups.pop(best[2])
+
+
+def test_cluster_tracks_matches_reference():
+    rng = np.random.default_rng(1)
+    people = rng.normal(size=(6, 8))
+    tracks = {}
+    for i in range(40):
+        x = people[i % 6] + rng.normal(size=8) * 0.6
+        x /= np.linalg.norm(x)
+        cam, first = f"C{i % 3 + 1}", int(rng.integers(0, 500))
+        tracks[(cam, i)] = Track(cam, i, first, first + 60, 60, x)
+    keys = sorted(tracks)
+    X = np.stack([tracks[k].emb for k in keys])
+    cannot = np.array([[a[0] == b[0] and tracks[a].first <= tracks[b].last and tracks[b].first <= tracks[a].last
+                        for b in keys] for a in keys])
+    got = cluster_tracks(tracks, 0.6)
+    clusters = {frozenset(i for i, k in enumerate(keys) if got[k] == g) for g in set(got.values())}
+    assert clusters == reference_clusters(X, cannot, 0.6)
+    assert 6 <= len(clusters) < 40

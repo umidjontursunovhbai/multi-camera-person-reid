@@ -4,6 +4,7 @@ from pathlib import Path
 import yaml
 
 DATASETS = ("wildtrack", "chirla")
+LINKING = ("mean", "sets")
 
 
 @dataclass
@@ -19,6 +20,8 @@ class Config:
     recording: str | None = None  # CHIRLA only, e.g. seq_002
     videos: Path | None = None  # CHIRLA only, folder with the recording's camera_N_*.avi
     frame_step: int = 1  # CHIRLA only, every n-th video frame is used and scored
+    linking: str = "mean"  # mean: one averaged embedding per track; sets: compare crops, two passes (link.py)
+    crops_per_track: int = 40  # for linking "sets"
 
     def output_dir(self, name: str) -> Path:
         """outputs/<name>, with one subfolder per recording so recordings never share files."""
@@ -34,6 +37,13 @@ def load_config(path: str | Path, recording: str | None = None) -> Config:
     dataset = raw.get("dataset", "wildtrack")
     if dataset not in DATASETS:
         raise ValueError(f"unknown dataset {dataset!r}, expected one of {DATASETS}")
+    linking = raw.get("linking", "mean")
+    if linking not in LINKING:
+        raise ValueError(f"unknown linking {linking!r}, expected one of {LINKING}")
+
+    crops_per_track = int(raw.get("crops_per_track", 40))
+    if crops_per_track < 1:
+        raise ValueError(f"crops_per_track must be at least 1, got {crops_per_track}")
 
     def to_path(p: str) -> Path:
         return Path(p.replace("{recording}", recording or "{recording}"))
@@ -50,4 +60,6 @@ def load_config(path: str | Path, recording: str | None = None) -> Config:
         recording=recording,
         videos=to_path(raw["videos"]) if "videos" in raw else None,
         frame_step=int(raw.get("frame_step", 1)),
+        linking=linking,
+        crops_per_track=crops_per_track,
     )
