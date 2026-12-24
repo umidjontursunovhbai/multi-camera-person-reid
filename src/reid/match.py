@@ -197,6 +197,15 @@ def write_global_tracks(tracks_dir: str | Path, mapping: dict[Key, int], out_dir
         write_mot(out, Path(out_dir) / f"{cam}.txt")
 
 
+def embeddings_dir(root: str | Path, tracks_dir: Path, reid_model: str, recording: str | None = None) -> Path:
+    """<root>/<tracks dir name>/<model stem>; with recordings, <tracks parent>/<tracks dir name> as the middle part.
+
+    The last folder is then only the recording name, which all tracker variants share.
+    """
+    name = Path(tracks_dir.parent.name) / tracks_dir.name if recording else Path(tracks_dir.name)
+    return Path(root) / name / Path(reid_model).stem
+
+
 def ensure_embeddings(cfg, tracks_dir: Path, emb_dir: Path, device: str,
                       reid_model: str | None = None) -> None:
     """Compute <emb_dir>/<cam>.npz for cameras that miss it."""
@@ -239,7 +248,8 @@ def main() -> None:
     p.add_argument("--min-len", type=int, default=3)
     p.add_argument("--tracks-dir", help="default: outputs/tracks, plus /<recording> for CHIRLA")
     p.add_argument("--emb-dir", default="outputs/embeddings",
-                   help="embeddings root; files go to <emb-dir>/<tracks dir name>/<model stem>/<cam>.npz")
+                   help="embeddings root; files go to <emb-dir>/<tracks dir name>/<model stem>/<cam>.npz, "
+                        "for CHIRLA <emb-dir>/<tracks parent>/<recording>/<model stem>/<cam>.npz")
     p.add_argument("--reid-model", help="ReID weights file in weights/ (default: config)")
     p.add_argument("--out-dir", help="default: outputs/global_tracks, plus /<recording> for CHIRLA")
     p.add_argument("--device", default="cuda:0")
@@ -256,7 +266,7 @@ def main() -> None:
     raw = yaml.safe_load(Path(args.config).read_text())
     if args.geo and "calibrations" not in raw:
         p.error(f"--geo needs camera calibrations, and {args.config} has none")
-    emb_dir = Path(args.emb_dir) / tracks_dir.name / Path(reid_model).stem
+    emb_dir = embeddings_dir(args.emb_dir, tracks_dir, reid_model, cfg.recording)
     cams = [c for c in CAMS if c in cfg.cameras]
 
     t0 = time.time()
