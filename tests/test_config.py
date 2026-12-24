@@ -55,3 +55,11 @@ def test_output_dirs():
 def test_recording_needs_a_recording_config():
     with pytest.raises(ValueError, match="seq_004"):
         load_config(Path(__file__).parents[1] / "configs" / "wildtrack.yaml", "seq_004")
+
+
+def test_crops_per_track_must_be_positive(tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_text("cameras: {C1: x}\ndetector: d.pt\nreid_model: r.pt\nmatch_threshold: 0.7\n"
+                 "linking: sets\ncrops_per_track: 0\n")
+    with pytest.raises(ValueError, match="crops_per_track"):
+        load_config(p)

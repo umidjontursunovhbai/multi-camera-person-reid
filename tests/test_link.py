@@ -50,8 +50,14 @@ def test_two_people_in_one_camera_never_link():
 
 
 def test_short_double_box_may_link():
-    ts = {("C1", 1): track("C1", 0, 50, A), ("C1", 2): track("C1", 40, 50, A)}
+    ts = {("C1", 1): track("C1", 0, 50, A), ("C1", 2): track("C1", 41, 50, A)}
     assert len(set(link_tracks(ts, 0.6, max_shared=20).values())) == 1
+
+
+def test_short_piece_never_joins_someone_seen_at_the_same_time():
+    # 15 shared frames are under max_shared, but they are the whole short track.
+    ts = {("C1", 1): track("C1", 0, 50, A), ("C1", 2): track("C1", 10, 15, A)}
+    assert len(set(link_tracks(ts, 0.0).values())) == 2
 
 
 def test_short_piece_joins_best_allowed_cluster():

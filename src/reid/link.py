@@ -11,9 +11,11 @@ import numpy as np
 
 from reid.match import Key, average_linkage, number_clusters
 
+# Box and frame limits were chosen at 10 FPS (CHIRLA frame_step 3).
 TOP_CROPS = 5  # crops of each track that must agree with the other track
 MIN_LONG = 20  # boxes; shorter tracks wait for the second pass
 MAX_SHARED = 20  # frames; one person may have two boxes this long when the tracker overlaps two tracks
+MAX_SHARED_PART = 0.2  # and never for more than this part of the shorter track
 
 
 @dataclass
@@ -70,7 +72,8 @@ def link_tracks(tracks: dict[Key, CropTrack], threshold: float, min_long: int = 
 
     Pass 1 clusters tracks with at least `min_long` boxes (average linkage).
     Pass 2 gives each shorter track, longest first, to the most similar cluster.
-    Two tracks of one camera that share more than `max_shared` frames are two people.
+    Two tracks of one camera that share more than `max_shared` frames, or more than
+    MAX_SHARED_PART of the shorter track, are two people.
     Pairs or clusters below `threshold` stay apart. Tracks without crops keep their own id.
     """
     keys = sorted(tracks)
@@ -80,7 +83,9 @@ def link_tracks(tracks: dict[Key, CropTrack], threshold: float, min_long: int = 
         items = [tracks[k] for k in usable]
         length = np.array([len(t.frames) for t in items])
         sim = set_similarity([t.crops for t in items])
-        cannot = shared_frames(items) > max_shared
+        shared = shared_frames(items)
+        shorter = np.minimum(length[:, None], length[None, :])
+        cannot = (shared > max_shared) | (shared > MAX_SHARED_PART * shorter)
         long = np.flatnonzero(length >= min_long)
         clusters = [long[c].tolist() for c in
                     average_linkage(sim[np.ix_(long, long)], cannot[np.ix_(long, long)], threshold)]

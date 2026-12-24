@@ -269,7 +269,7 @@ def main() -> None:
     p.add_argument("--recording", help="CHIRLA recording, e.g. seq_004 (default: config)")
     p.add_argument("--threshold", type=float, help="cosine similarity to merge (default: config)")
     p.add_argument("--sweep", help="comma-separated thresholds; prints multi-camera IDF1 per value")
-    p.add_argument("--linking", choices=["mean", "sets"], help="how tracks are compared (default: config)")
+    p.add_argument("--linking", choices=["mean", "sets"], help="how tracks are compared (default: config); the threshold stays the config's")
     p.add_argument("--min-len", type=int, default=3, help="shorter tracks keep their own id (linking mean only)")
     p.add_argument("--tracks-dir", help="default: outputs/tracks, plus /<recording> for CHIRLA")
     p.add_argument("--emb-dir", default="outputs/embeddings",

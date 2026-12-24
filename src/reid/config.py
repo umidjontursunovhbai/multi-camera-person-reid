@@ -41,6 +41,10 @@ def load_config(path: str | Path, recording: str | None = None) -> Config:
     if linking not in LINKING:
         raise ValueError(f"unknown linking {linking!r}, expected one of {LINKING}")
 
+    crops_per_track = int(raw.get("crops_per_track", 40))
+    if crops_per_track < 1:
+        raise ValueError(f"crops_per_track must be at least 1, got {crops_per_track}")
+
     def to_path(p: str) -> Path:
         return Path(p.replace("{recording}", recording or "{recording}"))
 
@@ -57,5 +61,5 @@ def load_config(path: str | Path, recording: str | None = None) -> Config:
         videos=to_path(raw["videos"]) if "videos" in raw else None,
         frame_step=int(raw.get("frame_step", 1)),
         linking=linking,
-        crops_per_track=int(raw.get("crops_per_track", 40)),
+        crops_per_track=crops_per_track,
     )
