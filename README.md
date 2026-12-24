@@ -186,6 +186,13 @@ Crop-set linking (`linking: sets` in the config, `src/reid/link.py`):
 
 The threshold of 0.6 is low: clusters mostly stop growing because of rule 3. This fits a closed office, and needs a new check in places with many short visits.
 
+To watch the result, `scripts/make_chirla_video.py` draws all 7 cameras in one video, with a panel of the ids seen so far. Give it several folders of global tracks to compare them:
+
+```bash
+.venv/bin/python scripts/make_chirla_video.py --recording seq_004 --start 841 --seconds 75 --still 1816 \
+    --tracks-dir <old tracks folder> outputs/global_tracks/seq_004 --title "Old linking" "New linking"
+```
+
 IDF1 per camera with crop-set linking:
 
 | Recording | C1 | C2 | C3 | C4 | C5 | C6 | C7 |
