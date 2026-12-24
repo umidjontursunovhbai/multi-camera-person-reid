@@ -237,11 +237,11 @@ def main() -> None:
     p.add_argument("--threshold", type=float, help="cosine similarity to merge (default: config)")
     p.add_argument("--sweep", help="comma-separated thresholds; prints multi-camera IDF1 per value")
     p.add_argument("--min-len", type=int, default=3)
-    p.add_argument("--tracks-dir", default="outputs/tracks")
+    p.add_argument("--tracks-dir", help="default: outputs/tracks, plus /<recording> for CHIRLA")
     p.add_argument("--emb-dir", default="outputs/embeddings",
                    help="embeddings root; files go to <emb-dir>/<tracks dir name>/<model stem>/<cam>.npz")
     p.add_argument("--reid-model", help="ReID weights file in weights/ (default: config)")
-    p.add_argument("--out-dir", default="outputs/global_tracks")
+    p.add_argument("--out-dir", help="default: outputs/global_tracks, plus /<recording> for CHIRLA")
     p.add_argument("--device", default="cuda:0")
     p.add_argument("--geo", action="store_true", help="use the ground-plane gate for cross-camera pairs")
     p.add_argument("--geo-near", type=float, default=1.0, help="median distance (m) below which to boost")
@@ -251,7 +251,11 @@ def main() -> None:
 
     cfg = load_config(args.config, args.recording)
     reid_model = args.reid_model or cfg.reid_model
-    tracks_dir = Path(args.tracks_dir)
+    tracks_dir = Path(args.tracks_dir) if args.tracks_dir else cfg.output_dir("tracks")
+    out_dir = Path(args.out_dir) if args.out_dir else cfg.output_dir("global_tracks")
+    raw = yaml.safe_load(Path(args.config).read_text())
+    if args.geo and "calibrations" not in raw:
+        p.error(f"--geo needs camera calibrations, and {args.config} has none")
     emb_dir = Path(args.emb_dir) / tracks_dir.name / Path(reid_model).stem
     cams = [c for c in CAMS if c in cfg.cameras]
 
@@ -264,7 +268,6 @@ def main() -> None:
         from reid.geometry import load_calibrations
 
         geo = GeoGate(args.geo_near, args.geo_far, args.geo_boost)
-        raw = yaml.safe_load(Path(args.config).read_text())
         calibrations = load_calibrations(raw["calibrations"])
         print(f"geometry gate: near {geo.near} m, far {geo.far} m, boost {geo.boost}")
     tracks = load_tracks(tracks_dir, emb_dir, cams, calibrations)
@@ -288,7 +291,7 @@ def main() -> None:
     t0 = time.time()
     mapping = cluster_tracks(tracks, th, args.min_len, geo)
     print(f"threshold {th}: {len(set(mapping.values()))} global ids, clustering {time.time() - t0:.2f}s")
-    df = _evaluate(gt, tracks_dir, mapping, cams, Path(args.out_dir))
+    df = _evaluate(gt, tracks_dir, mapping, cams, out_dir)
     print(df.round(4).to_string())
 
 

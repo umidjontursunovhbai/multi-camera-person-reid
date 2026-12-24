@@ -175,7 +175,7 @@ def main() -> None:
     p.add_argument("--config", default="configs/wildtrack.yaml")
     p.add_argument("--recording", help="CHIRLA recording, e.g. seq_004 (default: config)")
     p.add_argument("--ann-dir", help="labels folder (default: config)")
-    p.add_argument("--tracks-dir", default="outputs/tracks")
+    p.add_argument("--tracks-dir", help="default: outputs/tracks, plus /<recording> for CHIRLA")
     p.add_argument("--per-camera-ids", action="store_true",
                    help="offset ids per camera (no-linking baseline)")
     args = p.parse_args()
@@ -183,7 +183,8 @@ def main() -> None:
     if args.ann_dir:
         cfg.annotations = Path(args.ann_dir)
     gt = load_config_gt(cfg)
-    hyps = {c: load_hyp(Path(args.tracks_dir) / f"{c}.txt") for c in CAMS}
+    tracks_dir = Path(args.tracks_dir) if args.tracks_dir else cfg.output_dir("tracks")
+    hyps = {c: load_hyp(tracks_dir / f"{c}.txt") for c in CAMS}
     if args.per_camera_ids:
         hyps = per_camera_hyp_ids_to_global(hyps)
     print(evaluate(gt, hyps).round(4).to_string())

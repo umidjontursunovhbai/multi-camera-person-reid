@@ -20,10 +20,16 @@ class Config:
     videos: Path | None = None  # CHIRLA only, folder with the recording's camera_N_*.avi
     frame_step: int = 1  # CHIRLA only, every n-th video frame is used and scored
 
+    def output_dir(self, name: str) -> Path:
+        """outputs/<name>, with one subfolder per recording so recordings never share files."""
+        return Path("outputs") / name / (self.recording or "")
+
 
 def load_config(path: str | Path, recording: str | None = None) -> Config:
     """Read a YAML config. `{recording}` in paths becomes `recording` (default: the config's own)."""
     raw = yaml.safe_load(Path(path).read_text())
+    if recording and "recording" not in raw:
+        raise ValueError(f"{path} has no recordings, so recording {recording!r} cannot be used")
     recording = recording or raw.get("recording")
     dataset = raw.get("dataset", "wildtrack")
     if dataset not in DATASETS:

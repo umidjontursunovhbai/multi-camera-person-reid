@@ -17,6 +17,8 @@ def extract_frames(video: str | Path, out_dir: str | Path, step: int) -> int:
     """Write the sampled frames of a video and return how many frames it has in total."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    if any(not is_sampled(int(p.stem), step) for p in out_dir.glob("*.jpg")):
+        raise ValueError(f"{out_dir} holds frames of another frame_step, move them away first")
     cap = cv2.VideoCapture(str(video))
     if not cap.isOpened():
         raise OSError(f"cannot open {video}")

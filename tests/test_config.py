@@ -42,3 +42,14 @@ def test_unknown_dataset(tmp_path):
     p.write_text("dataset: nope\ncameras: {C1: x}\ndetector: d.pt\nreid_model: r.pt\nmatch_threshold: 0.7\n")
     with pytest.raises(ValueError, match="nope"):
         load_config(p)
+
+
+def test_output_dirs():
+    configs = Path(__file__).parents[1] / "configs"
+    assert load_config(configs / "wildtrack.yaml").output_dir("tracks") == Path("outputs/tracks")
+    assert load_config(configs / "chirla.yaml", "seq_004").output_dir("tracks") == Path("outputs/tracks/seq_004")
+
+
+def test_recording_needs_a_recording_config():
+    with pytest.raises(ValueError, match="seq_004"):
+        load_config(Path(__file__).parents[1] / "configs" / "wildtrack.yaml", "seq_004")
