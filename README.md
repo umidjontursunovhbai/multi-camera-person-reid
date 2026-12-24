@@ -175,8 +175,10 @@ Multi-camera IDF1. Both columns use the same tracks, only the linking differs:
 |---|---|---|---|---|---|---|---|
 | seq_002 (tuned on) | 9 | 0.586 | 30 | 0.749 | 12 | 0.815 | 0.938 |
 | seq_004 (tuned on) | 8 | 0.592 | 94 | 0.876 | 21 | 0.896 | 0.946 |
+| seq_000 (check) | 8 | 0.666 | 58 | 0.858 | 18 | 0.919 | 0.933 |
+| seq_026 (check) | 10 | 0.574 | 112 | 0.693 | 26 | 0.814 | 0.945 |
 
-The baseline is the WILDTRACK method and settings: `--linking mean --threshold 0.75`.
+The baseline is the WILDTRACK method and settings: `--linking mean --threshold 0.75`. No setting was tuned on the two check recordings.
 
 Crop-set linking (`linking: sets` in the config, `src/reid/link.py`):
 
@@ -199,6 +201,8 @@ IDF1 per camera with crop-set linking:
 |---|---|---|---|---|---|---|---|
 | seq_002 | 0.114 | 0.963 | 0.833 | 0.855 | - | - | - |
 | seq_004 | 0.825 | 0.913 | 0.945 | 0.928 | 0.784 | 0.847 | 0.927 |
+| seq_000 | 0.688 | 0.937 | 0.914 | 0.827 | 0.928 | 0.648 | 0.774 |
+| seq_026 | 0.674 | 0.896 | 0.797 | 0.830 | 0.714 | 0.851 | 0.873 |
 
 In seq_002 nobody walks past C5, C6 and C7. The low C1 score there is one person who sits still, half hidden by a door frame.
 
