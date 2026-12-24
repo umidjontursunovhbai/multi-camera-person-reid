@@ -9,6 +9,7 @@ def test_load_config():
     cfg = load_config(Path(__file__).parents[1] / "configs" / "wildtrack.yaml")
     assert set(cfg.cameras) == {f"C{i}" for i in range(1, 8)}
     assert 0 < cfg.match_threshold < 1
+    assert cfg.linking == "mean"
 
 
 def test_tracker_fields(tmp_path):
@@ -28,6 +29,7 @@ def test_chirla_config_recording():
     path = Path(__file__).parents[1] / "configs" / "chirla.yaml"
     cfg = load_config(path)
     assert (cfg.dataset, cfg.recording, cfg.frame_step) == ("chirla", "seq_002", 3)
+    assert cfg.linking == "sets"
     assert set(cfg.cameras) == {f"C{i}" for i in range(1, 8)}
     assert cfg.cameras["C1"] == Path("data/chirla/frames/seq_002/C1")
     other = load_config(path, "seq_004")
