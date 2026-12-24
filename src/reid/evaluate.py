@@ -1,4 +1,4 @@
-"""MOT identity metrics (IDF1 etc.) for WILDTRACK, per camera and across cameras."""
+"""MOT identity metrics (IDF1 etc.) for WILDTRACK and CHIRLA, per camera and across cameras."""
 
 from __future__ import annotations
 
@@ -8,6 +8,9 @@ from pathlib import Path
 import motmetrics as mm
 import numpy as np
 import pandas as pd
+
+from reid.config import Config, load_config
+from reid.embed import read_mot
 
 CAMS = ("C1", "C2", "C3", "C4", "C5", "C6", "C7")
 IMG_W, IMG_H = 1920, 1080
@@ -51,12 +54,49 @@ def load_gt(ann_dir: str | Path, cams: tuple[str, ...] = CAMS) -> dict[str, dict
     return gt
 
 
+def chirla_camera_file(folder: str | Path, cam: str, suffix: str) -> Path:
+    """The one CHIRLA file of a camera: C1 -> <folder>/camera_1_<time><suffix>."""
+    found = sorted(Path(folder).glob(f"camera_{cam.removeprefix('C')}_*{suffix}"))
+    if len(found) != 1:
+        raise FileNotFoundError(f"expected one camera_{cam.removeprefix('C')}_*{suffix} in {folder}, found {len(found)}")
+    return found[0]
+
+
+def is_sampled(frame: int, step: int) -> bool:
+    """True for the 1-based frames we use: 1, 1 + step, 1 + 2 * step, ..."""
+    return (frame - 1) % step == 0
+
+
+def load_chirla_gt(ann_dir: str | Path, cams: tuple[str, ...] = CAMS, step: int = 3) -> dict[str, dict[int, Frame]]:
+    """Read one CHIRLA recording (camera_N_<time>.json) into per-camera boxes of the sampled frames.
+
+    Each file maps a 1-based frame number to a list of {"id", "BboxP": [x1, y1, x2, y2]}.
+    Frames without people are kept, so false boxes on them count.
+    """
+    gt: dict[str, dict[int, Frame]] = {}
+    for cam in cams:
+        labels = json.loads(chirla_camera_file(ann_dir, cam, ".json").read_text())
+        gt[cam] = {
+            int(f): (
+                np.asarray([p["id"] for p in people], dtype=np.int64),
+                np.asarray([p["BboxP"] for p in people], dtype=np.float64).reshape(-1, 4),
+            )
+            for f, people in labels.items() if is_sampled(int(f), step)
+        }
+    return gt
+
+
+def load_config_gt(cfg: Config, cams: tuple[str, ...] = CAMS) -> dict[str, dict[int, Frame]]:
+    """Ground truth for the dataset named in the config."""
+    if cfg.dataset == "chirla":
+        return load_chirla_gt(cfg.annotations, cams, cfg.frame_step)
+    return load_gt(cfg.annotations, cams)
+
+
 def load_hyp(path: str | Path) -> dict[int, Frame]:
     """Read a MOT txt file (frame,id,x,y,w,h,...) into per-frame (ids, xyxy)."""
-    data = np.loadtxt(path, delimiter=",", ndmin=2)
+    data = read_mot(path)
     out: dict[int, Frame] = {}
-    if data.size == 0:
-        return out
     frames = data[:, 0].astype(np.int64)
     for f in np.unique(frames):
         rows = data[frames == f]
@@ -109,6 +149,8 @@ def evaluate(
     global across cameras.
     """
     accs, names = [], []
+    # Each camera gets its own block of frame numbers in the multi-camera row.
+    stride = 1 + max((f for frames in gt.values() for f in frames), default=0)
     multi = mm.MOTAccumulator(auto_id=False)
     for ci, cam in enumerate(sorted(gt)):
         acc = mm.MOTAccumulator(auto_id=False)
@@ -117,7 +159,7 @@ def evaluate(
             g = gt[cam][frame]
             h = cam_hyp.get(frame, _empty())
             _update(acc, g, h, frame)
-            _update(multi, g, h, frame + ci * 10000)
+            _update(multi, g, h, frame + ci * stride)
         accs.append(acc)
         names.append(cam)
     accs.append(multi)
@@ -129,14 +171,20 @@ def evaluate(
 def main() -> None:
     import argparse
 
-    p = argparse.ArgumentParser(description="Evaluate MOT tracks against WILDTRACK GT")
-    p.add_argument("--ann-dir", default="data/wildtrack/Wildtrack_dataset/annotations_positions")
-    p.add_argument("--tracks-dir", default="outputs/tracks")
+    p = argparse.ArgumentParser(description="Evaluate MOT tracks against the dataset's GT")
+    p.add_argument("--config", default="configs/wildtrack.yaml")
+    p.add_argument("--recording", help="CHIRLA recording, e.g. seq_004 (default: config)")
+    p.add_argument("--ann-dir", help="labels folder (default: config)")
+    p.add_argument("--tracks-dir", help="default: outputs/tracks, plus /<recording> for CHIRLA")
     p.add_argument("--per-camera-ids", action="store_true",
                    help="offset ids per camera (no-linking baseline)")
     args = p.parse_args()
-    gt = load_gt(args.ann_dir)
-    hyps = {c: load_hyp(Path(args.tracks_dir) / f"{c}.txt") for c in CAMS}
+    cfg = load_config(args.config, args.recording)
+    if args.ann_dir:
+        cfg.annotations = Path(args.ann_dir)
+    gt = load_config_gt(cfg)
+    tracks_dir = Path(args.tracks_dir) if args.tracks_dir else cfg.output_dir("tracks")
+    hyps = {c: load_hyp(tracks_dir / f"{c}.txt") for c in CAMS}
     if args.per_camera_ids:
         hyps = per_camera_hyp_ids_to_global(hyps)
     print(evaluate(gt, hyps).round(4).to_string())

@@ -9,7 +9,7 @@ Pipeline:
 3. Extract appearance embeddings (OSNet).
 4. Match tracks across cameras to assign global IDs.
 
-Evaluated on the WILDTRACK dataset with IDF1.
+Evaluated on the WILDTRACK and CHIRLA datasets with IDF1.
 
 Status: work in progress.
 
@@ -154,3 +154,40 @@ Limits:
 - Thresholds were tuned on the same GT they are scored on (no separate split).
 
 Next steps: better detection recall (C1, C6, and C2-C6 after the tracker change), and fewer cross-camera fragments (849 global ids vs 313 persons).
+
+## CHIRLA
+
+CHIRLA is a real office with 7 cameras. The same 6-13 people per recording walk between rooms, leave and come back, so it tests re-identification better than WILDTRACK, where most people walk through once.
+
+Put a recording's files in `data/chirla/videos/seq_XXX/` and `data/chirla/annotations/seq_XXX/` (`camera_N_<time>.avi` and `.json`), then:
+
+```bash
+.venv/bin/python scripts/prepare_chirla.py --recording seq_004   # every 3rd frame (10 FPS) as jpg
+.venv/bin/python scripts/run_tracking.py --config configs/chirla.yaml --recording seq_004
+.venv/bin/python scripts/run_matching.py --config configs/chirla.yaml --recording seq_004
+```
+
+Results go to `outputs/tracks/seq_004` and `outputs/global_tracks/seq_004`. Only the sampled frames are scored. `--geo` does not work here, because CHIRLA has no camera calibration.
+
+Baseline, with the WILDTRACK settings and nothing tuned on CHIRLA:
+
+| Recording | People | Global IDs | Multi-camera IDF1 | Recall | Precision | ID switches |
+|---|---|---|---|---|---|---|
+| seq_002 | 9 | 30 | 0.586 | 0.815 | 0.938 | 67 |
+| seq_004 | 8 | 94 | 0.592 | 0.896 | 0.946 | 188 |
+
+IDF1 per camera:
+
+| Recording | C1 | C2 | C3 | C4 | C5 | C6 | C7 |
+|---|---|---|---|---|---|---|---|
+| seq_002 | 0.173 | 0.963 | 0.793 | 0.653 | - | - | - |
+| seq_004 | 0.698 | 0.896 | 0.806 | 0.740 | 0.701 | 0.782 | 0.817 |
+
+In seq_002 nobody walks past C5, C6 and C7. The low C1 score there is one person who sits still, half hidden by a door frame.
+
+The biggest loss is linking tracks of the same person. On seq_004, linking the same tracks perfectly would give 0.906.
+
+Tracking speed on seq_004 is 12.5-16.9 FPS per camera (GTX 1650, 1080x720 frames at imgsz 1280).
+
+CHIRLA is by its authors under CC-BY 4.0 and is not part of this repo. Cite them if you use it:
+Dominguez-Dager, Escalona, Gomez-Donoso, Cazorla, "CHIRLA: Comprehensive High-resolution Identification and Re-identification for Large-scale Analysis", 2025, https://arxiv.org/abs/2502.06681.

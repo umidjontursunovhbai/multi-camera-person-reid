@@ -1,0 +1,19 @@
+# One CHIRLA recording at a time (see README "CHIRLA"). Pass --recording to use another one.
+dataset: chirla
+recording: seq_002
+frame_step: 3  # use and score every 3rd frame: 30 FPS video -> 10 FPS
+videos: data/chirla/videos/{recording}
+annotations: data/chirla/annotations/{recording}
+cameras:  # written by scripts/prepare_chirla.py
+  C1: data/chirla/frames/{recording}/C1
+  C2: data/chirla/frames/{recording}/C2
+  C3: data/chirla/frames/{recording}/C3
+  C4: data/chirla/frames/{recording}/C4
+  C5: data/chirla/frames/{recording}/C5
+  C6: data/chirla/frames/{recording}/C6
+  C7: data/chirla/frames/{recording}/C7
+detector: yolo11s.pt
+reid_model: osnet_x1_0_msmt17.pt
+tracker: boosttrack
+tracker_det_thresh: 0.3
+match_threshold: 0.75  # same value as WILDTRACK, not tuned on CHIRLA

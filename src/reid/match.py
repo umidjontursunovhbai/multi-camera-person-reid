@@ -197,6 +197,15 @@ def write_global_tracks(tracks_dir: str | Path, mapping: dict[Key, int], out_dir
         write_mot(out, Path(out_dir) / f"{cam}.txt")
 
 
+def embeddings_dir(root: str | Path, tracks_dir: Path, reid_model: str, recording: str | None = None) -> Path:
+    """<root>/<tracks dir name>/<model stem>; with recordings, <tracks parent>/<tracks dir name> as the middle part.
+
+    The last folder is then only the recording name, which all tracker variants share.
+    """
+    name = Path(tracks_dir.parent.name) / tracks_dir.name if recording else Path(tracks_dir.name)
+    return Path(root) / name / Path(reid_model).stem
+
+
 def ensure_embeddings(cfg, tracks_dir: Path, emb_dir: Path, device: str,
                       reid_model: str | None = None) -> None:
     """Compute <emb_dir>/<cam>.npz for cameras that miss it."""
@@ -229,18 +238,20 @@ def main() -> None:
     import yaml
 
     from reid.config import load_config
-    from reid.evaluate import CAMS, load_gt
+    from reid.evaluate import CAMS, load_config_gt
 
     p = argparse.ArgumentParser(description="Cluster per-camera tracks into global ids")
     p.add_argument("--config", default="configs/wildtrack.yaml")
+    p.add_argument("--recording", help="CHIRLA recording, e.g. seq_004 (default: config)")
     p.add_argument("--threshold", type=float, help="cosine similarity to merge (default: config)")
     p.add_argument("--sweep", help="comma-separated thresholds; prints multi-camera IDF1 per value")
     p.add_argument("--min-len", type=int, default=3)
-    p.add_argument("--tracks-dir", default="outputs/tracks")
+    p.add_argument("--tracks-dir", help="default: outputs/tracks, plus /<recording> for CHIRLA")
     p.add_argument("--emb-dir", default="outputs/embeddings",
-                   help="embeddings root; files go to <emb-dir>/<tracks dir name>/<model stem>/<cam>.npz")
+                   help="embeddings root; files go to <emb-dir>/<tracks dir name>/<model stem>/<cam>.npz, "
+                        "for CHIRLA <emb-dir>/<tracks parent>/<recording>/<model stem>/<cam>.npz")
     p.add_argument("--reid-model", help="ReID weights file in weights/ (default: config)")
-    p.add_argument("--out-dir", default="outputs/global_tracks")
+    p.add_argument("--out-dir", help="default: outputs/global_tracks, plus /<recording> for CHIRLA")
     p.add_argument("--device", default="cuda:0")
     p.add_argument("--geo", action="store_true", help="use the ground-plane gate for cross-camera pairs")
     p.add_argument("--geo-near", type=float, default=1.0, help="median distance (m) below which to boost")
@@ -248,12 +259,14 @@ def main() -> None:
     p.add_argument("--geo-boost", type=float, default=0.3, help="similarity added to near pairs")
     args = p.parse_args()
 
-    cfg = load_config(args.config)
-    raw = yaml.safe_load(Path(args.config).read_text())
-    ann_dir = raw.get("annotations", "data/wildtrack/Wildtrack_dataset/annotations_positions")
+    cfg = load_config(args.config, args.recording)
     reid_model = args.reid_model or cfg.reid_model
-    tracks_dir = Path(args.tracks_dir)
-    emb_dir = Path(args.emb_dir) / tracks_dir.name / Path(reid_model).stem
+    tracks_dir = Path(args.tracks_dir) if args.tracks_dir else cfg.output_dir("tracks")
+    out_dir = Path(args.out_dir) if args.out_dir else cfg.output_dir("global_tracks")
+    raw = yaml.safe_load(Path(args.config).read_text())
+    if args.geo and "calibrations" not in raw:
+        p.error(f"--geo needs camera calibrations, and {args.config} has none")
+    emb_dir = embeddings_dir(args.emb_dir, tracks_dir, reid_model, cfg.recording)
     cams = [c for c in CAMS if c in cfg.cameras]
 
     t0 = time.time()
@@ -268,7 +281,7 @@ def main() -> None:
         calibrations = load_calibrations(raw["calibrations"])
         print(f"geometry gate: near {geo.near} m, far {geo.far} m, boost {geo.boost}")
     tracks = load_tracks(tracks_dir, emb_dir, cams, calibrations)
-    gt = load_gt(ann_dir, tuple(cams))
+    gt = load_config_gt(cfg, tuple(cams))
     n_gt = len({int(i) for cam in gt.values() for ids, _ in cam.values() for i in ids})
     print(f"{len(tracks)} tracks, {n_gt} GT persons")
 
@@ -288,7 +301,7 @@ def main() -> None:
     t0 = time.time()
     mapping = cluster_tracks(tracks, th, args.min_len, geo)
     print(f"threshold {th}: {len(set(mapping.values()))} global ids, clustering {time.time() - t0:.2f}s")
-    df = _evaluate(gt, tracks_dir, mapping, cams, Path(args.out_dir))
+    df = _evaluate(gt, tracks_dir, mapping, cams, out_dir)
     print(df.round(4).to_string())
 
 

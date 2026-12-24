@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import numpy as np
 
 from reid.embed import read_mot
@@ -157,3 +159,14 @@ def test_tracks_from_rows_ground():
     np.testing.assert_allclose(tr.ground[0], [0.0, 1.0], atol=1e-9)
     np.testing.assert_allclose(tr.ground[5], [1.0, 2.0], atol=1e-9)
     assert tracks_from_rows("C1", rows, {})[("C1", 1)].ground is None
+
+
+def test_embeddings_dir_keeps_tracker_variants_apart():
+    from reid.match import embeddings_dir
+
+    model = "osnet_x1_0_msmt17.pt"
+    assert embeddings_dir("e", Path("outputs/tracks"), model) == Path("e/tracks/osnet_x1_0_msmt17")
+    a = embeddings_dir("e", Path("outputs/tracks/seq_004"), model, "seq_004")
+    b = embeddings_dir("e", Path("outputs/tracks_bytetrack/seq_004"), model, "seq_004")
+    assert a == Path("e/tracks/seq_004/osnet_x1_0_msmt17")
+    assert a != b
