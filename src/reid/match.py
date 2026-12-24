@@ -229,10 +229,11 @@ def main() -> None:
     import yaml
 
     from reid.config import load_config
-    from reid.evaluate import CAMS, load_gt
+    from reid.evaluate import CAMS, load_config_gt
 
     p = argparse.ArgumentParser(description="Cluster per-camera tracks into global ids")
     p.add_argument("--config", default="configs/wildtrack.yaml")
+    p.add_argument("--recording", help="CHIRLA recording, e.g. seq_004 (default: config)")
     p.add_argument("--threshold", type=float, help="cosine similarity to merge (default: config)")
     p.add_argument("--sweep", help="comma-separated thresholds; prints multi-camera IDF1 per value")
     p.add_argument("--min-len", type=int, default=3)
@@ -248,9 +249,7 @@ def main() -> None:
     p.add_argument("--geo-boost", type=float, default=0.3, help="similarity added to near pairs")
     args = p.parse_args()
 
-    cfg = load_config(args.config)
-    raw = yaml.safe_load(Path(args.config).read_text())
-    ann_dir = raw.get("annotations", "data/wildtrack/Wildtrack_dataset/annotations_positions")
+    cfg = load_config(args.config, args.recording)
     reid_model = args.reid_model or cfg.reid_model
     tracks_dir = Path(args.tracks_dir)
     emb_dir = Path(args.emb_dir) / tracks_dir.name / Path(reid_model).stem
@@ -265,10 +264,11 @@ def main() -> None:
         from reid.geometry import load_calibrations
 
         geo = GeoGate(args.geo_near, args.geo_far, args.geo_boost)
+        raw = yaml.safe_load(Path(args.config).read_text())
         calibrations = load_calibrations(raw["calibrations"])
         print(f"geometry gate: near {geo.near} m, far {geo.far} m, boost {geo.boost}")
     tracks = load_tracks(tracks_dir, emb_dir, cams, calibrations)
-    gt = load_gt(ann_dir, tuple(cams))
+    gt = load_config_gt(cfg, tuple(cams))
     n_gt = len({int(i) for cam in gt.values() for ids, _ in cam.values() for i in ids})
     print(f"{len(tracks)} tracks, {n_gt} GT persons")
 

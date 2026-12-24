@@ -12,6 +12,7 @@ from reid.track import draw_tracks, track_camera, write_mot
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default="configs/wildtrack.yaml")
+    ap.add_argument("--recording", help="CHIRLA recording, e.g. seq_004 (default: config)")
     ap.add_argument("--out", default="outputs/tracks")
     ap.add_argument("--samples", default="assets", help="where to save sample frames")
     ap.add_argument("--sample-cams", default="C1,C4,C7")
@@ -21,7 +22,7 @@ def main():
 
     from ultralytics import YOLO
 
-    cfg = load_config(args.config)
+    cfg = load_config(args.config, args.recording)
     detector = YOLO(cfg.detector)
     tracker = args.tracker or cfg.tracker
     print(f"tracker: {tracker}")
