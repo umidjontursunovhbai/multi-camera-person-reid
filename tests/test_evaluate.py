@@ -66,6 +66,13 @@ def test_load_hyp(tmp_path):
     np.testing.assert_allclose(boxes[0], [10, 20, 40, 60])
 
 
+def test_load_hyp_empty_file(tmp_path):
+    # A camera that saw nobody has an empty track file.
+    p = tmp_path / "C5.txt"
+    p.write_text("")
+    assert load_hyp(p) == {}
+
+
 def test_iou_dist():
     a = np.array([[0, 0, 10, 10]])
     b = np.array([[0, 0, 10, 10], [0, 0, 10, 5], [5, 0, 15, 10], [100, 100, 110, 110]])

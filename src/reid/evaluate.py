@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from reid.config import Config, load_config
+from reid.embed import read_mot
 
 CAMS = ("C1", "C2", "C3", "C4", "C5", "C6", "C7")
 IMG_W, IMG_H = 1920, 1080
@@ -94,10 +95,8 @@ def load_config_gt(cfg: Config, cams: tuple[str, ...] = CAMS) -> dict[str, dict[
 
 def load_hyp(path: str | Path) -> dict[int, Frame]:
     """Read a MOT txt file (frame,id,x,y,w,h,...) into per-frame (ids, xyxy)."""
-    data = np.loadtxt(path, delimiter=",", ndmin=2)
+    data = read_mot(path)
     out: dict[int, Frame] = {}
-    if data.size == 0:
-        return out
     frames = data[:, 0].astype(np.int64)
     for f in np.unique(frames):
         rows = data[frames == f]
