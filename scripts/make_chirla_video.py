@@ -40,7 +40,8 @@ def render_camera(img: np.ndarray, cam: str, boxes) -> np.ndarray:
         cv2.rectangle(tile, (x1, y1), (x2, y2), id_color(gid), 2)
     taken: list[tuple[int, int, int]] = []
     for gid, x1, y1, _, _ in boxes:
-        x, y, width = max(x1, 0), max(y1, LABEL_H), 14 * len(str(gid))
+        width = 14 * len(str(gid))
+        x, y = min(max(x1, 0), TILE_W - width), max(y1, LABEL_H)
         # People close together: move the number down until it covers no other number.
         while any(abs(y - ty) < LABEL_H and x < tx + tw and tx < x + width for tx, ty, tw in taken):
             y += 1
@@ -102,6 +103,9 @@ def main() -> None:
     titles = args.title or dirs
     if len(titles) != len(dirs):
         p.error("give one --title per --tracks-dir")
+    for d in dirs:
+        if not any((Path(d) / f"{cam}.txt").exists() for cam in cfg.cameras):
+            p.error(f"no track files (<cam>.txt) in {d}")
     step = cfg.frame_step
     first = args.start + (1 - args.start) % step  # next sampled frame
     frames = [f for f in range(first, args.start + int(args.seconds * VIDEO_FPS), step)
